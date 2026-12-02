@@ -386,8 +386,7 @@ export function createScene(canvas, chapterIds, floorList = []) {
     root.updateMatrixWorld(true);
     // Centro del conjunto (footprint) en el origen; planta baja en y = 0.
     const all = new THREE.Box3().setFromObject(root);
-    const cx = (all.min.x + all.max.x) / 2, cz = (all.min.z + all.max.z) / 2;
-    const cache = new Map(); // clave: piso + material original
+    const cx = (all.min.x + all.max.x) / 2, cz = (all.min.z + all.max.z) / 2;    const cache = new Map(); // clave: piso + material original
     const box = new THREE.Box3(), c = new THREE.Vector3();
     const meshes = [];
     root.traverse((o) => { if (o.isMesh) meshes.push(o); });
@@ -520,11 +519,15 @@ export function createScene(canvas, chapterIds, floorList = []) {
     fl.furnRequested = true;
     const loader = new GLTFLoader();
     loader.setMeshoptDecoder(MeshoptDecoder);
-    let gltf;
-    try { gltf = await loader.loadAsync(`assets/model/muebles/${id}.glb`); } catch { return; }
-    gltf.scene.updateMatrixWorld(true);
+    // muebles y, aparte, las plantas de interior (más simplificadas); si falta alguno se sigue igual
+    const files = await Promise.all([`${id}.glb`, `${id}-plantas.glb`].map((f) =>
+      loader.loadAsync(`assets/model/muebles/${f}`).catch(() => null)));
     const meshes = [];
-    gltf.scene.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    for (const gltf of files) {
+      if (!gltf) continue;
+      gltf.scene.updateMatrixWorld(true);
+      gltf.scene.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    }
     for (const o of meshes) {
       const m = o.material.clone();
       m.clippingPlanes = [...clipping, fl.cut];
