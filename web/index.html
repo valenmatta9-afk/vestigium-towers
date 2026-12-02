@@ -2,6 +2,10 @@
 <html lang="es">
 <head>
   <meta charset="utf-8" />
+  <script>
+    // Si se entra por githack (QR o link viejo), se pasa a la web oficial en GitHub Pages, siempre actualizada
+    if (/githack|rawgit/.test(location.hostname)) location.replace('https://valenmatta9-afk.github.io/vestigium-towers/web/index.html' + location.hash);
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Vestigium Towers</title>
   <meta name="description" content="Vestigium Towers: una torre de hormigón visto sobre un basamento de amenities en el centro de Mendoza. Proyecto de arquitectura." />
@@ -10,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;700;900&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="assets/renders/hero-aerea.jpg" />
-  <link rel="stylesheet" href="css/style.css?v=20261202b" />
+  <link rel="stylesheet" href="css/style.css?v=20261202c" />
 </head>
 <body data-chapter="hero">
   <div class="loader" id="loader" aria-hidden="true">
@@ -181,6 +185,6 @@
     </section>
   </main>
 
-  <script type="module" src="js/main.js?v=20261202b"></script>
+  <script type="module" src="js/main.js?v=20261202c"></script>
 </body>
 </html>
