@@ -1,5 +1,5 @@
-import { PROJECT, FLOORS, FACHADAS, RENDERS, RECORRIDO, DOCS, ARTE } from './data.js?v=20261202c';
-import { createScene } from './scene.js?v=20261202c';
+﻿import { PROJECT, FLOORS, FACHADAS, RENDERS, RECORRIDO, DOCS, ARTE } from './data.js?v=20261202d';
+import { createScene } from './scene.js?v=20261202d';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];

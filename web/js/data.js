@@ -64,7 +64,7 @@ const tipo = (n, y0, t) => ({
     : 'Planta tipo 2 (pisos 11 a 15): departamentos sobre el voladizo, con la esquina vidriada curva y vistas a la cordillera.',
 });
 export const FLOORS = [
-  { id: 'pb', name: 'Planta baja', group: 'Basamento', y0: -1, y1: 5.9, kind: 'Lobby y café', plan: 5,
+  { id: 'pb', name: 'Planta baja', group: 'Basamento', y0: -1, y1: 5.9, floor: 1.3, kind: 'Lobby y café', plan: 5,
     text: 'Acceso principal con el lobby en doble altura, el café y los ascensores vidriados. Acá están el Rothko y el Pollock.' },
   { id: 'parque', name: 'Parque elevado', group: 'Basamento', y0: 5.9, y1: 9.2, kind: 'Nivel +6 m', plan: 6,
     text: 'Jardín sobre el basamento, con canteros, mesas y la escalera que baja al lobby.' },
