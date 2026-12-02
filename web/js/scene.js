@@ -292,7 +292,8 @@ export function createScene(canvas, chapterIds, floorList = []) {
       if (Math.abs(want - fl.lift) > 0.005) shadowDirty = 3; // los pisos se están moviendo
       fl.lift += (want - fl.lift) * k;
       fl.group.position.y = fl.lift;
-      fl.cut.constant = fl === sel ? fl.def.y0 + 1.7 : 1e5;
+      // corte a 1,7 m sobre el piso terminado (la planta baja arranca en −1 m pero su piso está en 0)
+      fl.cut.constant = fl === sel ? Math.max(fl.def.y0, fl.def.floor ?? -1e9, fl.def.y0 < 0 ? 0 : -1e9) + 1.7 : 1e5;
     }
     for (const o of statics.children) {
       const v = !sel || o.userData.top <= sel.def.y1 + 0.3;
@@ -350,6 +351,7 @@ export function createScene(canvas, chapterIds, floorList = []) {
       for (const [fid, m] of glassMats) m.opacity = selFloor && fid === selFloor ? m.userData.glass.open : m.userData.glass.base;
       // los muebles solo se dibujan en el piso abierto (antes se dibujaban ~1.600 piezas en cada cuadro)
       showFurniture();
+      if (churchGroup) churchGroup.visible = !selFloor;
       if (selFloor) loadFloorFurniture(selFloor);
       markShadows();
     },
@@ -462,6 +464,36 @@ export function createScene(canvas, chapterIds, floorList = []) {
     modelReady = true;
     markShadows();
     onReady.splice(0).forEach((fn) => fn());
+    loadFixedPieces();
+  }
+
+  // Escaleras (escalones, barandas de escalera): no están en el modelo de la web, vienen del
+  // equipamiento pero son parte del edificio: se cargan al inicio y se ven siempre.
+  async function loadFixedPieces() {
+    let ids = [];
+    try { ids = await (await fetch('assets/model/muebles/fijos.json')).json(); } catch { return; }
+    const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder);
+    await Promise.all(ids.map(async (id) => {
+      const fl = floors.get(id);
+      if (!fl) return;
+      const gltf = await loader.loadAsync(`assets/model/muebles/${id}-fijo.glb`).catch(() => null);
+      if (!gltf) return;
+      gltf.scene.updateMatrixWorld(true);
+      gltf.scene.traverse((o) => {
+        if (!o.isMesh) return;
+        const m = o.material.clone();
+        m.clippingPlanes = [...clipping, fl.cut];
+        m.clipShadows = true;
+        m.side = THREE.DoubleSide;
+        const mesh = new THREE.Mesh(o.geometry, m);
+        mesh.matrixAutoUpdate = false;
+        mesh.matrix.copy(o.matrixWorld);
+        mesh.castShadow = mesh.receiveShadow = true;
+        fl.group.add(mesh);
+      });
+    }));
+    markShadows();
   }
 
   // Une las mallas de un grupo que comparten material y parte del edificio (las de SketchUp vienen
@@ -505,6 +537,7 @@ export function createScene(canvas, chapterIds, floorList = []) {
   // Las sombras solo se recalculan cuando algo se mueve (antes: en cada cuadro)
   // var (no let): quedan después del return de createScene y deben existir desde el inicio
   var shadowDirty = 3;
+  var churchGroup; // la iglesia vecina: se oculta con un piso abierto (tapa la vista a 45° de las amenities)
   function markShadows() { shadowDirty = 3; }
 
   function showFurniture() {
@@ -738,6 +771,7 @@ export function createScene(canvas, chapterIds, floorList = []) {
     // Atrio de baldosas frente a la iglesia
     add(B(4, 0.12, W), M('#c9bba6', 0.95), fx + 2, 0.06, zc);
     site.add(g); // dentro del sitio: misma orientación que el edificio
+    churchGroup = g;
   }
 
   // Los edificios vecinos que quedan entre una cámara de capítulo y la torre se
