@@ -232,8 +232,25 @@ body.has-floor { cursor: grab; }
 .gal img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; transition: transform 0.6s; }
 .gal figure:hover img { transform: scale(1.04); }
 .gal figcaption { font-size: .85rem; padding: .4rem .6rem; color: #DCD9D2; }
-.gal-full { position: fixed; inset: 0; z-index: 99; background: rgba(20, 18, 16, .94); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
-.gal-full img { max-width: 96vw; max-height: 92vh; }
+/* Visor de renders: flechas a los costados, cruz arriba a la izquierda */
+html.is-viewing, html.is-viewing body { overflow: hidden; }
+.gal-full { position: fixed; inset: 0; z-index: 99; background: rgba(20, 18, 16, .96); display: flex; align-items: center; justify-content: center; touch-action: pan-y; }
+.gal-full__fig { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 100vw; }
+.gal-full__fig img { max-width: min(92vw, calc(100vw - 150px)); max-height: 82vh; object-fit: contain; display: block; }
+.gal-full__fig figcaption { display: flex; gap: 14px; align-items: baseline; color: var(--text-dim); font-size: 15px; padding: 0 16px; text-align: center; }
+.gal-full__n { font-family: var(--display); font-size: 17px; color: var(--malbec-light); white-space: nowrap; }
+.gal-full button { color: var(--text); background: rgba(42, 39, 35, .7); border: 1px solid rgba(168, 163, 154, .35); border-radius: 50%; display: grid; place-items: center; transition: background .2s, border-color .2s; }
+.gal-full button:hover, .gal-full button:focus-visible { background: var(--malbec); border-color: var(--malbec); }
+.gal-full__x { position: absolute; top: 18px; left: 18px; width: 48px; height: 48px; font-size: 32px; line-height: 1; z-index: 2; }
+.gal-full__nav { position: absolute; top: 50%; transform: translateY(-50%); width: 56px; height: 56px; font-size: 40px; line-height: 1; padding-bottom: 4px; z-index: 2; }
+.gal-full__prev { left: 18px; }
+.gal-full__next { right: 18px; }
+@media (max-width: 900px) {
+  .gal-full__fig img { max-width: 100vw; max-height: 74vh; }
+  .gal-full__nav { top: auto; bottom: 22px; transform: none; width: 52px; height: 52px; }
+  .gal-full__prev { left: calc(50% - 64px); }
+  .gal-full__next { right: calc(50% - 64px); }
+}
 body[data-chapter='renders'] #gl, body[data-chapter='arte'] #gl { opacity: 0.18; }
 .gal__nav { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 18px; }
 .gal__nav a { font-size: 15px; color: var(--text-dim); text-decoration: none; border-bottom: 1px solid transparent; }
