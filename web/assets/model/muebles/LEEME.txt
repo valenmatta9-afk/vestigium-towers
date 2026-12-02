@@ -1,0 +1,1 @@
+Equipamiento de cada piso (se baja al abrir ese piso en la web).
