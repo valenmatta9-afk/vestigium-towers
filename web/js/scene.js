@@ -48,6 +48,7 @@ export function createScene(canvas, chapterIds, floorList = []) {
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false; // se recalculan solo cuando algo se mueve (ver shadowDirty)
   renderer.localClippingEnabled = true;
 
   const scene = new THREE.Scene();
@@ -230,14 +231,18 @@ export function createScene(canvas, chapterIds, floorList = []) {
       c.y = fl.def.y0 + 1;
       site.localToWorld(c);
       const size = fl.box.getSize(new THREE.Vector3());
-      const d = (Math.max(size.x, size.z) * 1.3 + 10) * floorZoom;
+      // en pantallas verticales (celular) el campo horizontal es chico: se aleja para que el piso entre de ancho
+      const narrow = Math.max(1, 0.95 / camera.aspect);
+      const d = (Math.max(size.x, size.z) * 1.3 + 10) * floorZoom * narrow;
       const ref = SHOTS.edificio;
       const dir = new THREE.Vector3(ref[0][0] - ref[1][0], 0, ref[0][2] - ref[1][2]).normalize()
         .applyAxisAngle(new THREE.Vector3(0, 1, 0), floorOrbit);
       // corre el encuadre para que el piso quede a la derecha del texto (en celular, centrado)
       const side = window.innerWidth > 900 ? d * 0.22 : 0;
       const right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
-      wantTgt.copy(c).addScaledVector(right, side);
+      // en celular la ficha del piso tapa la mitad de arriba: se apunta más arriba para que el piso baje en la imagen
+      const up = window.innerWidth > 900 ? 0 : d * 0.16;
+      wantTgt.copy(c).addScaledVector(right, side).add(new THREE.Vector3(0, up, 0)).addScaledVector(dir, -up);
       wantPos.copy(c).addScaledVector(right, side).addScaledVector(dir, d * Math.SQRT1_2).add(new THREE.Vector3(0, d * Math.SQRT1_2, 0));
     }
   }
@@ -275,18 +280,24 @@ export function createScene(canvas, chapterIds, floorList = []) {
       pour.visible = t < 1;
       pour.children.forEach((r) => (r.material.opacity = 0.9 * (1 - t)));
       if (t >= 1) { buildPlane.constant = 1e5; build.t0 = -2; }
+      shadowDirty = 3;
     }
-    clipPlane.constant = sectionOn ? -span / 2 + sectionValue * span + 0.01 : 1e5;
+    const clipC = sectionOn ? -span / 2 + sectionValue * span + 0.01 : 1e5;
+    if (clipC !== clipPlane.constant) { clipPlane.constant = clipC; shadowDirty = 3; }
 
     // Pisos: los de arriba del elegido se levantan; el elegido pierde el techo
     const sel = selFloor && floors.get(selFloor);
     for (const fl of floors.values()) {
       const want = sel && fl.def.y0 >= sel.def.y1 - 0.05 ? LIFT : 0;
+      if (Math.abs(want - fl.lift) > 0.005) shadowDirty = 3; // los pisos se están moviendo
       fl.lift += (want - fl.lift) * k;
       fl.group.position.y = fl.lift;
       fl.cut.constant = fl === sel ? fl.def.y0 + 1.7 : 1e5;
     }
-    for (const o of statics.children) o.visible = !sel || o.userData.top <= sel.def.y1 + 0.3;
+    for (const o of statics.children) {
+      const v = !sel || o.userData.top <= sel.def.y1 + 0.3;
+      if (o.visible !== v) { o.visible = v; shadowDirty = 3; }
+    }
     const hv = hoverFloor && floors.get(hoverFloor);
     hoverBox.visible = !!hv && hoverFloor !== selFloor && !hv.box.isEmpty();
     if (hoverBox.visible) {
@@ -295,6 +306,7 @@ export function createScene(canvas, chapterIds, floorList = []) {
       hv.box.getSize(hoverBox.scale).addScalar(0.6);
     }
 
+    if (shadowDirty > 0) { renderer.shadowMap.needsUpdate = true; shadowDirty--; }
     renderer.render(scene, camera);
     requestAnimationFrame(frame);
   }
@@ -336,6 +348,10 @@ export function createScene(canvas, chapterIds, floorList = []) {
       selFloor = id && floors.has(id) ? id : null; floorZoom = 1; floorOrbit = 0;
       // el piso abierto deja ver adentro: su vidrio se vuelve casi transparente
       for (const [fid, m] of glassMats) m.opacity = selFloor && fid === selFloor ? m.userData.glass.open : m.userData.glass.base;
+      // los muebles solo se dibujan en el piso abierto (antes se dibujaban ~1.600 piezas en cada cuadro)
+      showFurniture();
+      if (selFloor) loadFloorFurniture(selFloor);
+      markShadows();
     },
     zoomFloor(f) { floorZoom = Math.min(1.8, Math.max(0.22, floorZoom * f)); },
     orbitFloor(a) { floorOrbit += a; },
@@ -442,88 +458,88 @@ export function createScene(canvas, chapterIds, floorList = []) {
         statics.add(o);
       }
     }
+    // Menos llamadas de dibujo: dentro de cada piso, las piezas del mismo material se unen en una sola malla
+    for (const fl of floors.values()) mergeByMaterial(fl.group);
     modelReady = true;
+    markShadows();
     onReady.splice(0).forEach((fn) => fn());
-    loadFurniture('assets/model/muebles.glb', { cx, cz, minX: all.min.x });
-    loadFurniture('assets/model/muebles2.glb', { cx, cz, minX: all.min.x }); // piezas pesadas (sillones, camas, sillas)
+  }
+
+  // Une las mallas de un grupo que comparten material y parte del edificio (las de SketchUp vienen
+  // en cientos de pedacitos). Pasa los atributos a Float32 antes de transformar: el GLB viene cuantizado.
+  function mergeByMaterial(group) {
+    const sets = new Map();
+    for (const o of group.children) {
+      if (!o.isMesh || o.userData.furn) continue;
+      const g = o.geometry;
+      const sig = ['position', 'normal', 'uv'].filter((n) => g.attributes[n]).join(',');
+      const key = o.material.uuid + '|' + o.userData.part + '|' + sig;
+      if (!sets.has(key)) sets.set(key, []);
+      sets.get(key).push(o);
+    }
+    for (const list of sets.values()) {
+      if (list.length < 2) continue;
+      const geos = list.map((o) => {
+        const src = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry;
+        const out = new THREE.BufferGeometry();
+        for (const name of ['position', 'normal', 'uv']) {
+          const a = src.attributes[name];
+          if (!a) continue;
+          const arr = new Float32Array(a.count * a.itemSize);
+          for (let i = 0; i < a.count; i++) for (let k = 0; k < a.itemSize; k++) arr[i * a.itemSize + k] = a.getComponent(i, k);
+          out.setAttribute(name, new THREE.BufferAttribute(arr, a.itemSize));
+        }
+        out.applyMatrix4(o.matrix);
+        return out;
+      });
+      const merged = mergeGeometries(geos);
+      if (!merged) continue;
+      const m = new THREE.Mesh(merged, list[0].material);
+      m.castShadow = list[0].castShadow; m.receiveShadow = true;
+      m.userData.part = list[0].userData.part;
+      for (const o of list) { group.remove(o); o.geometry.dispose(); }
+      geos.forEach((g) => g.dispose());
+      group.add(m);
+    }
+  }
+
+  // Las sombras solo se recalculan cuando algo se mueve (antes: en cada cuadro)
+  // var (no let): quedan después del return de createScene y deben existir desde el inicio
+  var shadowDirty = 3;
+  function markShadows() { shadowDirty = 3; }
+
+  function showFurniture() {
+    for (const [id, fl] of floors) for (const o of fl.group.children) if (o.userData.furn) o.visible = id === selFloor;
   }
 
   // Equipamiento (muebles, cuadros, objetos) tal como está en el modelo renderizado en D5.
-  // Los pisos tipo están amueblados una sola vez en el modelo: se repiten en todos los de su tipo.
-  async function loadFurniture(url, { cx, cz, minX }) {
+  // Viene ya repartido por piso (assets/model/muebles/<piso>.glb) y se baja recién al abrir ese piso.
+  async function loadFloorFurniture(id) {
+    const fl = floors.get(id);
+    if (!fl || fl.furnRequested) return;
+    fl.furnRequested = true;
     const loader = new GLTFLoader();
     loader.setMeshoptDecoder(MeshoptDecoder);
     let gltf;
-    try { gltf = await loader.loadAsync(url); } catch { return; }
-    const root = gltf.scene;
-    root.updateMatrixWorld(true);
-    const place = new THREE.Matrix4().makeRotationY(FRONT_ROT).multiply(new THREE.Matrix4().makeTranslation(-cx, 0, -cz));
-    const mats = new Map();
-    const matFor = (src, fl) => {
-      const key = fl.def.id + '|' + src.uuid;
-      if (!mats.has(key)) {
-        const m = src.clone();
-        m.clippingPlanes = [...clipping, fl.cut];
-        m.clipShadows = true;
-        m.side = THREE.DoubleSide;
-        mats.set(key, m);
-      }
-      return mats.get(key);
-    };
-    // El GLB viene unido por material: se reparte triángulo por triángulo en cada piso (por la altura)
-    // y se arma una malla por piso y material. Los pisos tipo se copian a todos los de su tipo.
-    const buckets = new Map(); // floorId|matUuid → { fl, mat, pos: [], nor: [] }
-    const bucket = (fl, src) => {
-      const key = fl.def.id + '|' + src.uuid;
-      if (!buckets.has(key)) buckets.set(key, { fl, mat: matFor(src, fl), pos: [], nor: [] });
-      return buckets.get(key);
-    };
+    try { gltf = await loader.loadAsync(`assets/model/muebles/${id}.glb`); } catch { return; }
+    gltf.scene.updateMatrixWorld(true);
     const meshes = [];
-    root.traverse((o) => { if (o.isMesh) meshes.push(o); });
-    let tris = 0;
-    const cen = new THREE.Vector3();
+    gltf.scene.traverse((o) => { if (o.isMesh) meshes.push(o); });
     for (const o of meshes) {
-      let g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
-      g.applyMatrix4(o.matrixWorld);
-      if (!g.attributes.normal) g.computeVertexNormals();
-      const P = g.attributes.position.array, N = g.attributes.normal.array;
-      for (let i = 0; i < P.length; i += 9) {
-        const cx = (P[i] + P[i + 3] + P[i + 6]) / 3, cy = (P[i + 1] + P[i + 4] + P[i + 7]) / 3, cz = (P[i + 2] + P[i + 5] + P[i + 8]) / 3;
-        cen.set(cx, cy, cz).applyMatrix4(place);
-        const part = cx >= minX + 16.5 && cy >= 6 ? 'residencial' : 'amenities';
-        const fdef = floorList.find((f) => cy >= f.y0 && cy < f.y1 && (!f.part || f.part === part));
-        if (!fdef) continue;
-        const targets = /^Planta tipo/.test(fdef.kind) ? floorList.filter((f) => f.kind === fdef.kind) : [fdef];
-        for (const t of targets) {
-          const tf = floors.get(t.id);
-          // Los pisos tipo no son todos iguales: lo que cae fuera de la planta de este
-          // piso (p. ej. el ala que solo tienen los primeros) no se copia, para que no
-          // queden muebles flotando fuera del edificio.
-          const bx = tf.box;
-          if (!bx.isEmpty() && (cen.x < bx.min.x - 0.4 || cen.x > bx.max.x + 0.4 || cen.z < bx.min.z - 0.4 || cen.z > bx.max.z + 0.4)) continue;
-          const b = bucket(tf, o.material), dy = t.y0 - fdef.y0;
-          for (let k = 0; k < 9; k += 3) {
-            b.pos.push(P[i + k], P[i + k + 1] + dy, P[i + k + 2]);
-            b.nor.push(N[i + k], N[i + k + 1], N[i + k + 2]);
-          }
-        }
-        tris++;
-      }
-    }
-    for (const { fl, mat, pos, nor } of buckets.values()) {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-      geo.applyMatrix4(place);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.castShadow = mesh.receiveShadow = true;
+      const m = o.material.clone();
+      m.clippingPlanes = [...clipping, fl.cut];
+      m.clipShadows = true;
+      m.side = THREE.DoubleSide;
+      const mesh = new THREE.Mesh(o.geometry, m);
+      mesh.matrixAutoUpdate = false;
+      mesh.matrix.copy(o.matrixWorld); // ya viene en coordenadas del sitio
+      mesh.castShadow = false; // adentro del edificio la sombra propia no se ve y duplica el costo
+      mesh.receiveShadow = true;
+      mesh.userData.furn = true;
+      mesh.visible = id === selFloor;
       fl.group.add(mesh);
-      fl.furnished = true;
     }
-    const porPiso = {};
-    for (const { fl, pos } of buckets.values()) porPiso[fl.def.id] = (porPiso[fl.def.id] || 0) + pos.length / 9;
-    window.__muebles = porPiso;
-    console.info(`Equipamiento: ${tris} triángulos en ${buckets.size} mallas`);
+    fl.furnished = true;
   }
 
   // ───────────────────────── Marcadores provisorios ──────────────────────────
@@ -612,6 +628,7 @@ export function createScene(canvas, chapterIds, floorList = []) {
 
     // La iglesia vecina, al lado del edificio
     buildChurch();
+    markShadows();
   }
 
   // Iglesia de fachada colonial rosada (como en los renders de D5): dos campanarios con
@@ -826,7 +843,8 @@ export function createScene(canvas, chapterIds, floorList = []) {
     if (!trees?.length) return;
     const rnd = mulberry(4);
     // copa: esfera deformada con ruido para que no parezca un poliedro
-    let crown = new THREE.IcosahedronGeometry(1, 2);
+    // detalle 1 (80 triángulos por copa en vez de 320): ~12.000 copas pasan de 3,8 a 1 millón de triángulos
+    let crown = new THREE.IcosahedronGeometry(1, 1);
     crown.deleteAttribute('normal');
     crown.deleteAttribute('uv');
     crown = mergeVertices(crown); // vértices compartidos → sombreado suave
@@ -862,9 +880,9 @@ export function createScene(canvas, chapterIds, floorList = []) {
         j++;
       }
     });
-    leaves.castShadow = true;
+    leaves.castShadow = false; // ~12.000 copas: sus sombras duplicaban el costo de la arboleda
     leaves.receiveShadow = true;
-    trunks.castShadow = true;
+    trunks.castShadow = false;
     scene.add(leaves, trunks);
   }
 

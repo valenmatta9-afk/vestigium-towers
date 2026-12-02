@@ -1,5 +1,5 @@
-import { PROJECT, FLOORS, FACHADAS, RENDERS, RECORRIDO, DOCS, ARTE } from './data.js?v=20261127b';
-import { createScene } from './scene.js?v=20261127b';
+import { PROJECT, FLOORS, FACHADAS, RENDERS, RECORRIDO, DOCS, ARTE } from './data.js?v=20261202';
+import { createScene } from './scene.js?v=20261202';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -15,12 +15,58 @@ $('#floorList').innerHTML = groups.map((g) => `
     .map((f) => `<button data-floor="${f.id}">${esc(f.name)}</button>`).join('')}</div>`).join('');
 
 // Galería de renders
-function openFull(src, alt) {
+// Visor a pantalla completa: flechas para pasar de render (también teclado y deslizar en el celular)
+// y una cruz arriba a la izquierda para salir y seguir recorriendo la página.
+// list: [{ src, title }], i: el que se abre primero.
+function openFull(list, i = 0) {
+  if (!Array.isArray(list)) list = [{ src: list, title: i || '' }], i = 0;
   const d = document.createElement('div');
   d.className = 'gal-full';
-  d.innerHTML = `<img src="${esc(src)}" alt="${esc(alt)}">`;
-  d.onclick = () => d.remove();
+  d.setAttribute('role', 'dialog');
+  d.setAttribute('aria-modal', 'true');
+  const many = list.length > 1;
+  d.innerHTML = `
+    <button class="gal-full__x" type="button" aria-label="Cerrar">&times;</button>
+    ${many ? '<button class="gal-full__nav gal-full__prev" type="button" aria-label="Anterior">&#8249;</button>' : ''}
+    <figure class="gal-full__fig"><img alt=""><figcaption><span class="gal-full__t"></span>${many ? '<span class="gal-full__n"></span>' : ''}</figcaption></figure>
+    ${many ? '<button class="gal-full__nav gal-full__next" type="button" aria-label="Siguiente">&#8250;</button>' : ''}`;
+  const img = d.querySelector('img');
+  const show = (k) => {
+    i = (k + list.length) % list.length;
+    img.src = list[i].src;
+    img.alt = list[i].title;
+    d.querySelector('.gal-full__t').textContent = list[i].title;
+    if (many) d.querySelector('.gal-full__n').textContent = `${i + 1} / ${list.length}`;
+    // precarga el siguiente y el anterior para que pasar sea instantáneo
+    if (many) [i + 1, i - 1].forEach((j) => { new Image().src = list[(j + list.length) % list.length].src; });
+  };
+  const close = () => { d.remove(); document.removeEventListener('keydown', onKey); document.documentElement.classList.remove('is-viewing'); };
+  const onKey = (e) => {
+    if (e.key === 'Escape') close();
+    else if (many && e.key === 'ArrowRight') show(i + 1);
+    else if (many && e.key === 'ArrowLeft') show(i - 1);
+  };
+  d.querySelector('.gal-full__x').onclick = close;
+  if (many) {
+    d.querySelector('.gal-full__prev').onclick = () => show(i - 1);
+    d.querySelector('.gal-full__next').onclick = () => show(i + 1);
+    // deslizar con el dedo
+    let x0 = null;
+    d.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+    d.addEventListener('touchend', (e) => {
+      if (x0 == null) return;
+      const dx = e.changedTouches[0].clientX - x0; x0 = null;
+      if (Math.abs(dx) > 45) show(i + (dx < 0 ? 1 : -1));
+    });
+  }
+  // que la rueda o el gesto no muevan la página ni el 3D de atrás
+  d.addEventListener('wheel', (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
+  for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'click', 'touchmove']) d.addEventListener(ev, (e) => e.stopPropagation());
+  document.addEventListener('keydown', onKey);
+  document.documentElement.classList.add('is-viewing');
   document.body.appendChild(d);
+  show(i);
+  d.querySelector('.gal-full__x').focus();
 }
 // Galería por piso, de abajo hacia arriba (los deptos tipo van juntos)
 const galGroups = [{ id: 'exterior', name: 'Exterior', items: RENDERS.filter((r) => !r.floors.length) }];
@@ -41,7 +87,9 @@ $('#galNav').innerHTML = galGroups.map((g) => `<a href="#${g.id}">${esc(g.name)}
 $('#gal').innerHTML = galGroups.map((g) => `
   <h3 class="gal__h" id="${g.id}">${esc(g.name)} <small>${g.items.length}</small></h3>
   <div class="gal">${g.items.map((r) => `<figure data-src="${esc(r.src)}" data-t="${esc(r.title)}"><img src="${esc(r.src)}" alt="${esc(r.title)}" loading="lazy"><figcaption>${esc(r.title)}</figcaption></figure>`).join('')}</div>`).join('');
-$$('#gal figure').forEach((f) => { f.onclick = () => openFull(f.dataset.src, f.dataset.t); });
+// en la galería, las flechas recorren todos los renders en orden
+const galList = $$('#gal figure').map((f) => ({ src: f.dataset.src, title: f.dataset.t }));
+$$('#gal figure').forEach((f, k) => { f.onclick = () => openFull(galList, k); });
 
 // Fachadas: un capítulo por fachada (la maqueta gira hacia cada una)
 const L = (n) => `assets/planos/paginas/lamina-${String(n).padStart(2, '0')}.jpg`;
@@ -57,8 +105,8 @@ $('#fachadas').innerHTML = FACHADAS.map((f, i) => `
       </figure>
     </article>
   </section>`).join('');
-$$('.fa__sheet').forEach((f) => { f.onclick = () => openFull(f.dataset.src, f.dataset.t); });
-$$('[data-full]').forEach((f) => { f.onclick = () => openFull(f.dataset.full, f.querySelector('img').alt); });
+$$('.fa__sheet').forEach((f) => { f.onclick = () => openFull([{ src: f.dataset.src, title: f.dataset.t }], 0); });
+$$('[data-full]').forEach((f) => { f.onclick = () => openFull([{ src: f.dataset.full, title: f.querySelector('img').alt }], 0); });
 
 $('#filmSteps').innerHTML = RECORRIDO.map((s, i) => `
   <li class="step"><span class="step__n">Paso ${i + 1} de ${RECORRIDO.length}</span>
@@ -135,9 +183,11 @@ function selectFloor(id) {
   $('#floorKind').textContent = f.kind;
   $('#floorName').textContent = f.name;
   $('#floorText').textContent = f.text;
-  const rs = RENDERS.filter((r) => (r.floors || []).includes(id)).slice(0, 6);
+  const all = RENDERS.filter((r) => (r.floors || []).includes(id));
+  const rs = all.slice(0, 6);
   $('#floorMedia').innerHTML = rs.map((r) => `<img src="${esc(r.src)}" alt="${esc(r.title)}" loading="lazy" title="${esc(r.title)}">`).join('');
-  $$('#floorMedia img').forEach((im, k) => { im.onclick = () => openFull(rs[k].src, rs[k].title); });
+  // en el visor se pueden recorrer todos los renders del piso (aunque en la ficha entren 6)
+  $$('#floorMedia img').forEach((im, k) => { im.onclick = () => openFull(all, k); });
   $('#floorPlan').hidden = !f.plan;
   card.hidden = false;
 }
